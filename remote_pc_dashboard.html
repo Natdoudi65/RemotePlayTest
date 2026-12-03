@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Remote PC Portal</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #09090b; /* Zinc 950 */
+            color: #f4f4f5; /* Zinc 50 */
+            overflow: hidden;
+            user-select: none;
+        }
+        .font-mono-code {
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        /* Smooth screen transitions */
+        .screen-hidden {
+            opacity: 0;
+            pointer-events: none;
+            transform: scale(0.97);
+            position: absolute;
+            inset: 0;
+            z-index: -1;
+            transition: opacity 0.3s ease, transform 0.3s ease;
+        }
+        .screen-visible {
+            opacity: 1;
+            pointer-events: auto;
+            transform: scale(1);
+            position: relative;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            transition: opacity 0.3s ease, transform 0.3s ease;
+        }
+
+        /* Custom Toast Notifications */
+        #toast-container {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            z-index: 50;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .toast {
+            padding: 12px 18px;
+            border-radius: 10px;
+            background: rgba(24, 24, 27, 0.95);
+            backdrop-filter: blur(8px);
+            border: 1px solid #27272a;
+            border-left: 4px solid #3b82f6;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6);
+            animation: slideIn 0.25s ease forwards;
+            display: flex;
+            align-items: center;
+            min-width: 260px;
+        }
+        .toast.error { border-left-color: #ef4444; }
+        .toast.success { border-left-color: #10b981; }
+        .toast.warning { border-left-color: #f59e0b; }
+
+        @keyframes slideIn {
+            from { transform: translateX(100%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        @keyframes fadeOut {
+            from { opacity: 1; transform: translateY(0); }
+            to { opacity: 0; transform: translateY(6px); }
+        }
+
+        /* Subtle grid background for stream container */
+        .stream-bg {
+            background-color: #09090b;
+            background-image: 
+                radial-gradient(circle at center, rgba(59, 130, 246, 0.06) 0%, transparent 70%),
+                linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+            background-size: 100% 100%, 24px 24px, 24px 24px;
+            background-position: center center;
+        }
+    </style>
+</head>
+<body class="h-screen w-screen flex items-center justify-center">
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container"></div>
+
+    <!-- ==========================================
+         LOGIN / PAIRING SCREEN
+         ========================================== -->
+    <div id="login-screen" class="screen-visible flex flex-col items-center justify-center w-full h-full p-4">
+        
+        <div class="bg-zinc-900/90 border border-zinc-800 p-8 rounded-2xl shadow-2xl w-full max-w-md backdrop-blur-md relative">
+            
+            <!-- Connection Status Badge -->
+            <div class="absolute top-5 right-5 flex items-center gap-2 px-2.5 py-1 rounded-full bg-zinc-950/80 border border-zinc-800 text-xs font-medium text-zinc-400">
+                <span id="login-status-dot" class="w-2 h-2 rounded-full bg-zinc-600"></span>
+                <span id="login-status-text">Disconnected</span>
+            </div>
+
+            <!-- Header -->
+            <div class="text-center mb-7 mt-2">
+                <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-400 mb-4 shadow-inner">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                    </svg>
+                </div>
+                <h1 class="text-2xl font-bold tracking-tight text-white">Remote PC Portal</h1>
+                <p class="text-sm text-zinc-400 mt-1">Enter the pairing details shown on your host app</p>
+            </div>
+
+            <!-- Pairing Form -->
+            <div class="space-y-4">
+                <div>
+                    <div class="flex items-center justify-between mb-1.5">
+                        <label for="serverUrl" class="text-xs font-semibold uppercase tracking-wider text-zinc-400">1. Server URL</label>
+                        <button type="button" onclick="pasteFromClipboard('serverUrl')" class="text-xs text-blue-400 hover:text-blue-300 transition-colors">
+                            Paste URL
+                        </button>
+                    </div>
+                    <input type="text" id="serverUrl" placeholder="wss://xxxxx.a.free.pinggy.link" autocomplete="off" spellcheck="false"
+                        class="w-full px-4 py-3 bg-zinc-950 border border-zinc-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/70 focus:border-blue-500 transition-all text-sm font-mono-code text-white placeholder-zinc-600"
+                        onkeydown="if(event.key === 'Enter') document.getElementById('secretCode').focus()">
+                </div>
+
+                <div>
+                    <div class="flex items-center justify-between mb-1.5">
+                        <label for="secretCode" class="text-xs font-semibold uppercase tracking-wider text-zinc-400">2. Access Code</label>
+                        <button type="button" onclick="pasteFromClipboard('secretCode')" class="text-xs text-emerald-400 hover:text-emerald-300 transition-colors">
+                            Paste Code
+                        </button>
+                    </div>
+                    <div class="relative">
+                        <input type="text" id="secretCode" placeholder="6-digit code (e.g. 482910)" autocomplete="off" spellcheck="false"
+                            class="w-full px-4 py-3 pr-11 bg-zinc-950 border border-zinc-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/70 focus:border-emerald-500 transition-all text-base font-mono-code tracking-widest text-emerald-400 placeholder-zinc-600 placeholder:tracking-normal placeholder:text-sm"
+                            onkeydown="if(event.key === 'Enter') connectToPC()">
+                        <button type="button" onclick="toggleCodeVisibility()" title="Show/Hide Code"
+                            class="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 p-1">
+                            <svg id="eye-icon" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                
+                <button onclick="connectToPC()" id="connect-btn"
+                    class="w-full mt-2 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold py-3 px-4 rounded-xl transition-all duration-200 flex justify-center items-center gap-2 shadow-lg shadow-blue-600/20">
+                    <span id="btn-text">Connect Securely</span>
+                    <svg id="btn-spinner" class="animate-spin h-5 w-5 text-white hidden" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Footer / Demo Mode -->
+            <div class="mt-6 border-t border-zinc-800/80 pt-4 flex items-center justify-between text-xs text-zinc-500">
+                <span>60 FPS Low-Latency Input</span>
+                <button onclick="demoLogin()" class="text-zinc-400 hover:text-white underline underline-offset-4 transition-colors">
+                    Try Demo Mode
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==========================================
+         DASHBOARD / REMOTE VIEW SCREEN
+         ========================================== -->
+    <div id="dashboard-screen" class="screen-hidden flex-col h-full w-full bg-zinc-950">
+        
+        <!-- Top Control Toolbar -->
+        <div class="h-13 py-2.5 bg-zinc-900/95 backdrop-blur border-b border-zinc-800 flex items-center justify-between px-5 shadow-md z-20">
+            <div class="flex items-center gap-3">
+                <div class="flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                    <span id="connection-label" class="text-xs font-semibold text-emerald-300">Connected to Host PC</span>
+                </div>
+                <span class="hidden sm:inline-block text-xs font-mono-code text-zinc-500 bg-zinc-950 px-2.5 py-1 rounded-md border border-zinc-800">
+                    60 FPS • Privacy Mode Active
+                </span>
+            </div>
+            
+            <div class="flex items-center gap-2">
+                <!-- Keyboard Capture Toggle -->
+                <button id="kb-toggle-btn" onclick="toggleKeyboardCapture()"
+                    class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/15 border border-blue-500/30 text-blue-300 hover:bg-blue-500/25 text-xs font-medium transition-colors"
+                    title="Toggle Remote Keyboard Input">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                    </svg>
+                    <span id="kb-toggle-text">Keyboard: ON</span>
+                </button>
+
+                <!-- Fullscreen Toggle -->
+                <button onclick="toggleFullScreen()"
+                    class="p-2 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white border border-transparent hover:border-zinc-700 transition-colors"
+                    title="Toggle Fullscreen">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+                    </svg>
+                </button>
+
+                <!-- Disconnect -->
+                <button onclick="disconnect()"
+                    class="ml-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 hover:text-red-300 text-xs font-semibold px-3.5 py-1.5 rounded-lg transition-colors border border-red-500/25">
+                    Disconnect
+                </button>
+            </div>
+        </div>
+
+        <!-- Main Interactive Stream Area -->
+        <div class="flex-1 relative stream-bg flex items-center justify-center overflow-hidden cursor-crosshair" id="stream-container">
+            
+            <!-- Placeholder / Live Input Telemetry -->
+            <div id="stream-placeholder" class="text-center p-8 rounded-2xl bg-zinc-900/75 backdrop-blur-md border border-zinc-800 max-w-md shadow-2xl pointer-events-none">
+                <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-blue-500/10 text-blue-400 mb-4 border border-blue-500/20">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122" />
+                    </svg>
+                </div>
+                <h3 class="text-lg font-semibold text-zinc-100">Remote Control Active</h3>
+                <p class="text-sm text-zinc-400 mt-1.5 leading-relaxed">
+                    Move your mouse, click, scroll, or type anywhere in this area to control your home PC in real time.
+                </p>
+                <div id="input-telemetry" class="mt-4 py-2 px-3 rounded-lg bg-zinc-950/90 border border-zinc-800/80 text-xs font-mono-code text-zinc-400">
+                    Cursor: 50%, 50% • Ready
+                </div>
+            </div>
+
+            <!-- Live Video/Frame Elements (Automatically shown when frames arrive) -->
+            <img id="remote-frame" class="hidden w-full h-full object-contain pointer-events-none" alt="Remote Screen Stream" />
+            <video id="remote-video" class="hidden w-full h-full object-contain pointer-events-none" autoplay playsinline></video>
+            
+        </div>
+        
+    </div>
+
+    <!-- ==========================================
+         JAVASCRIPT LOGIC
+         ========================================== -->
+    <script>
+        let ws = null;
+        let isDemoMode = false;
+        let keyboardEnabled = true;
+        let connectTimeout = null;
+        let lastFrameUrl = null;
+
+        // UI Elements
+        const loginScreen = document.getElementById('login-screen');
+        const dashboardScreen = document.getElementById('dashboard-screen');
+        const btnText = document.getElementById('btn-text');
+        const btnSpinner = document.getElementById('btn-spinner');
+        const connectBtn = document.getElementById('connect-btn');
+        const statusDot = document.getElementById('login-status-dot');
+        const statusText = document.getElementById('login-status-text');
+        const telemetryEl = document.getElementById('input-telemetry');
+        const remoteFrameEl = document.getElementById('remote-frame');
+        const streamPlaceholder = document.getElementById('stream-placeholder');
+
+        // Save/Restore last used Server URL for convenience
+        window.addEventListener('DOMContentLoaded', () => {
+            const savedUrl = localStorage.getItem('remote_pc_server_url');
+            if (savedUrl) {
+                document.getElementById('serverUrl').value = savedUrl;
+            }
+        });
+
+        // Clipboard Paste Helper
+        async function pasteFromClipboard(inputId) {
+            try {
+                const text = await navigator.clipboard.readText();
+                if (text) {
+                    document.getElementById(inputId).value = text.trim();
+                    showToast("Pasted from clipboard", "info");
+                }
+            } catch (err) {
+                showToast("Clipboard blocked by browser—use Ctrl+V", "warning");
+            }
+        }
+
+        // Toggle Access Code Visibility
+        function toggleCodeVisibility() {
+            const codeInput = document.getElementById('secretCode');
+            codeInput.type = codeInput.type === 'password' ? 'text' : 'password';
+        }
+
+        // Custom Toast Notification System
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            
+            let icon = '';
+            if (type === 'error') {
+                icon = '<svg class="w-5 h-5 text-red-400 mr-2.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>';
+            } else if (type === 'success') {
+                icon = '<svg class="w-5 h-5 text-emerald-400 mr-2.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>';
+            } else if (type === 'warning') {
+                icon = '<svg class="w-5 h-5 text-amber-400 mr-2.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>';
+            } else {
+                icon = '<svg class="w-5 h-5 text-blue-400 mr-2.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>';
+            }
+
+            toast.innerHTML = `<div class="flex items-center">${icon}<span class="text-sm font-medium text-zinc-100">${message}</span></div>`;
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.style.animation = 'fadeOut 0.25s ease forwards';
+                setTimeout(() => toast.remove(), 250);
+            }, 3500);
+        }
+
+        // Loading State Manager
+        function setLoading(isLoading) {
+            connectBtn.disabled = isLoading;
+            if (isLoading) {
+                btnText.innerText = 'Connecting...';
+                btnSpinner.classList.remove('hidden');
+                connectBtn.classList.add('opacity-75', 'cursor-not-allowed');
+                statusDot.className = "w-2 h-2 rounded-full bg-amber-400 animate-pulse";
+                statusText.innerText = "Connecting";
+            } else {
+                btnText.innerText = 'Connect Securely';
+                btnSpinner.classList.add('hidden');
+                connectBtn.classList.remove('opacity-75', 'cursor-not-allowed');
+            }
+        }
+
+        // Screen Switching
+        function showDashboard(label = "Connected to Host PC") {
+            document.getElementById('connection-label').innerText = label;
+            loginScreen.classList.remove('screen-visible');
+            loginScreen.classList.add('screen-hidden');
+            
+            setTimeout(() => {
+                dashboardScreen.classList.remove('screen-hidden');
+                dashboardScreen.classList.add('screen-visible', 'flex');
+            }, 250);
+        }
+
+        function showLogin() {
+            dashboardScreen.classList.remove('screen-visible', 'flex');
+            dashboardScreen.classList.add('screen-hidden');
+            
+            setTimeout(() => {
+                loginScreen.classList.remove('screen-hidden');
+                loginScreen.classList.add('screen-visible');
+                
+                statusDot.className = "w-2 h-2 rounded-full bg-zinc-600";
+                statusText.innerText = "Disconnected";
+                document.getElementById("secretCode").value = '';
+                remoteFrameEl.classList.add('hidden');
+                streamPlaceholder.classList.remove('hidden');
+                setLoading(false);
+            }, 250);
+        }
+
+        // Demo Mode
+        function demoLogin() {
+            isDemoMode = true;
+            setLoading(true);
+            setTimeout(() => {
+                setLoading(false);
+                showToast("Connected in Demo Mode", "success");
+                showDashboard("Demo Mode (Simulated PC)");
+            }, 600);
+        }
+
+        // Smart WebSocket URL Formatter
+        function normalizeWsUrl(rawUrl) {
+            let url = rawUrl.trim();
+            if (url.startsWith('http://')) {
+                url = url.replace('http://', 'ws://');
+            } else if (url.startsWith('https://')) {
+                url = url.replace('https://', 'wss://');
+            } else if (!url.startsWith('ws://') && !url.startsWith('wss://')) {
+                const isLocal = url.startsWith('localhost') || url.startsWith('127.0.0.1');
+                url = (isLocal ? 'ws://' : 'wss://') + url;
+            }
+            return url;
+        }
+
+        // Real WebSocket Connection
+        function connectToPC() {
+            const rawUrl = document.getElementById("serverUrl").value;
+            const code = document.getElementById("secretCode").value.trim();
+            
+            if (!rawUrl.trim()) {
+                showToast("Please paste the Server URL from your host app", "warning");
+                document.getElementById("serverUrl").focus();
+                return;
+            }
+
+            if (!code) {
+                showToast("Please enter the 6-digit Access Code", "warning");
+                document.getElementById("secretCode").focus();
+                return;
+            }
+
+            const finalUrl = normalizeWsUrl(rawUrl);
+            localStorage.setItem('remote_pc_server_url', finalUrl);
+            setLoading(true);
+
+            // Connection timeout safeguard (10s)
+            clearTimeout(connectTimeout);
+            connectTimeout = setTimeout(() => {
+                if (ws && ws.readyState !== WebSocket.OPEN) {
+                    ws.close();
+                    setLoading(false);
+                    statusDot.className = "w-2 h-2 rounded-full bg-red-500";
+                    statusText.innerText = "Timed Out";
+                    showToast("Connection timed out. Check your Server URL.", "error");
+                }
+            }, 10000);
+
+            try {
+                ws = new WebSocket(finalUrl);
+                ws.binaryType = 'blob';
+
+                ws.onopen = function() {
+                    clearTimeout(connectTimeout);
+                    ws.send(code);
+                };
+
+                ws.onmessage = function(event) {
+                    // Handle binary image frames (JPEG/WebP blobs) if sent by Python
+                    if (event.data instanceof Blob) {
+                        if (lastFrameUrl) URL.revokeObjectURL(lastFrameUrl);
+                        lastFrameUrl = URL.createObjectURL(event.data);
+                        remoteFrameEl.src = lastFrameUrl;
+                        remoteFrameEl.classList.remove('hidden');
+                        streamPlaceholder.classList.add('hidden');
+                        return;
+                    }
+
+                    // Handle text/control responses
+                    if (event.data === "AUTH_SUCCESS") {
+                        statusDot.className = "w-2 h-2 rounded-full bg-emerald-400";
+                        statusText.innerText = "Verified";
+                        showToast("Connected! Host screen is now blacked out.", "success");
+                        showDashboard("Connected to Home-PC");
+                    } else if (event.data === "AUTH_FAILED") {
+                        setLoading(false);
+                        statusDot.className = "w-2 h-2 rounded-full bg-red-500";
+                        statusText.innerText = "Access Denied";
+                        showToast("Wrong Access Code! Check your Python window.", "error");
+                    } else if (typeof event.data === 'string' && event.data.startsWith('data:image/')) {
+                        // Support Base64 image frames if sent as text
+                        remoteFrameEl.src = event.data;
+                        remoteFrameEl.classList.remove('hidden');
+                        streamPlaceholder.classList.add('hidden');
+                    }
+                };
+
+                ws.onerror = function() {
+                    clearTimeout(connectTimeout);
+                    setLoading(false);
+                    statusDot.className = "w-2 h-2 rounded-full bg-red-500";
+                    statusText.innerText = "Error";
+                    showToast("Could not reach host server. Is host_agent.py running?", "error");
+                };
+
+                ws.onclose = function() {
+                    clearTimeout(connectTimeout);
+                    if (dashboardScreen.classList.contains('screen-visible')) {
+                        showToast("Session ended or kill switch triggered.", "warning");
+                        showLogin();
+                    } else {
+                        setLoading(false);
+                    }
+                };
+
+            } catch (error) {
+                clearTimeout(connectTimeout);
+                setLoading(false);
+                showToast("Invalid Server URL format.", "error");
+            }
+        }
+
+        // Disconnect
+        function disconnect() {
+            if (isDemoMode) {
+                isDemoMode = false;
+                showToast("Disconnected Demo Mode", "info");
+                showLogin();
+            } else if (ws) {
+                ws.close();
+                ws = null;
+                showLogin();
+            }
+        }
+
+        // Keyboard Capture Toggle
+        function toggleKeyboardCapture() {
+            keyboardEnabled = !keyboardEnabled;
+            const btn = document.getElementById('kb-toggle-btn');
+            const txt = document.getElementById('kb-toggle-text');
+            if (keyboardEnabled) {
+                txt.innerText = 'Keyboard: ON';
+                btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/15 border border-blue-500/30 text-blue-300 hover:bg-blue-500/25 text-xs font-medium transition-colors';
+                showToast('Remote keyboard enabled', 'info');
+            } else {
+                txt.innerText = 'Keyboard: OFF';
+                btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-zinc-200 text-xs font-medium transition-colors';
+                showToast('Remote keyboard paused', 'info');
+            }
+        }
+
+        // Fullscreen Toggle
+        function toggleFullScreen() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(err => {
+                    showToast(`Fullscreen blocked: ${err.message}`, "error");
+                });
+            } else if (document.exitFullscreen) {
+                document.exitFullscreen();
+            }
+        }
+
+        // ==========================================
+        // ULTRA-LOW LATENCY INPUT CONTROLS (60 FPS)
+        // ==========================================
+        const streamContainer = document.getElementById('stream-container');
+        let isWaitingForMouseUpdate = false;
+
+        function canSendInput() {
+            return (ws && ws.readyState === WebSocket.OPEN) || isDemoMode;
+        }
+
+        function sendInputPacket(payload) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify(payload));
+            }
+        }
+
+        // Prevent context menu on right-click
+        streamContainer.addEventListener('contextmenu', e => e.preventDefault());
+
+        // 1. Mouse Movement (Synchronized with 60 FPS refresh rate)
+        streamContainer.addEventListener('mousemove', (e) => {
+            if (!canSendInput() || isWaitingForMouseUpdate) return;
+            
+            isWaitingForMouseUpdate = true;
+            requestAnimationFrame(() => {
+                const rect = streamContainer.getBoundingClientRect();
+                const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+                
+                sendInputPacket({ type: 'mouse_move', x: x, y: y });
+                telemetryEl.innerText = `Cursor: ${Math.round(x * 100)}%, ${Math.round(y * 100)}% • Active`;
+                isWaitingForMouseUpdate = false;
+            });
+        });
+
+        // 2. Mouse Clicks
+        streamContainer.addEventListener('mousedown', (e) => {
+            if (!canSendInput()) return;
+            const btn = e.button === 0 ? 'left' : (e.button === 2 ? 'right' : 'middle');
+            sendInputPacket({ type: 'mouse_down', button: btn });
+            telemetryEl.innerText = `Click: ${btn.toUpperCase()} DOWN`;
+        });
+
+        streamContainer.addEventListener('mouseup', (e) => {
+            if (!canSendInput()) return;
+            const btn = e.button === 0 ? 'left' : (e.button === 2 ? 'right' : 'middle');
+            sendInputPacket({ type: 'mouse_up', button: btn });
+        });
+
+        // 3. Mouse Scroll Wheel
+        streamContainer.addEventListener('wheel', (e) => {
+            if (!canSendInput()) return;
+            e.preventDefault();
+            sendInputPacket({ type: 'mouse_scroll', deltaY: e.deltaY });
+            telemetryEl.innerText = `Scroll: ${e.deltaY > 0 ? 'DOWN' : 'UP'}`;
+        }, { passive: false });
+
+        // 4. Keyboard Controls
+        document.addEventListener('keydown', (e) => {
+            if (!canSendInput() || !keyboardEnabled) return;
+            if (dashboardScreen.classList.contains('screen-hidden')) return;
+            
+            e.preventDefault();
+            if (!e.repeat) {
+                sendInputPacket({ type: 'key_down', key: e.key });
+                telemetryEl.innerText = `Key Pressed: ${e.key === ' ' ? 'Space' : e.key}`;
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (!canSendInput() || !keyboardEnabled) return;
+            if (dashboardScreen.classList.contains('screen-hidden')) return;
+            
+            e.preventDefault();
+            sendInputPacket({ type: 'key_up', key: e.key });
+        });
+    </script>
+</body>
+</html>
