@@ -185,8 +185,8 @@
                     <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                     <span id="connection-label" class="text-xs font-semibold text-emerald-300">Connected to Host PC</span>
                 </div>
-                <span class="hidden sm:inline-block text-xs font-mono-code text-zinc-500 bg-zinc-950 px-2.5 py-1 rounded-md border border-zinc-800">
-                    60 FPS • Privacy Mode Active
+                <span id="stream-stats-badge" class="hidden sm:inline-block text-xs font-mono-code text-zinc-400 bg-zinc-950 px-2.5 py-1 rounded-md border border-zinc-800">
+                    60 FPS Input • Privacy Mode Active
                 </span>
             </div>
             
@@ -253,7 +253,11 @@
         let isDemoMode = false;
         let keyboardEnabled = true;
         let connectTimeout = null;
+        let handshakeTimeout = null;
+        let hostReady = false;
         let lastFrameUrl = null;
+        let frameCount = 0;
+        let lastFpsTime = performance.now();
 
         // UI Elements
         const loginScreen = document.getElementById('login-screen');
@@ -266,6 +270,7 @@
         const telemetryEl = document.getElementById('input-telemetry');
         const remoteFrameEl = document.getElementById('remote-frame');
         const streamPlaceholder = document.getElementById('stream-placeholder');
+        const streamStatsBadge = document.getElementById('stream-stats-badge');
 
         // Save/Restore last used Server URL for convenience
         window.addEventListener('DOMContentLoaded', () => {
@@ -413,6 +418,8 @@
 
             // Connection timeout safeguard (10s)
             clearTimeout(connectTimeout);
+            clearTimeout(handshakeTimeout);
+            hostReady = false;
             connectTimeout = setTimeout(() => {
                 if (ws && ws.readyState !== WebSocket.OPEN) {
                     ws.close();
@@ -429,24 +436,55 @@
 
                 ws.onopen = function() {
                     clearTimeout(connectTimeout);
-                    ws.send(code);
+                    statusText.innerText = "Verifying Host";
+
+                    // Wait for Python host_agent.py to send HOST_READY before sending the code
+                    handshakeTimeout = setTimeout(() => {
+                        if (!hostReady && ws) {
+                            ws.close();
+                            setLoading(false);
+                            statusDot.className = "w-2 h-2 rounded-full bg-red-500";
+                            statusText.innerText = "Host Offline";
+                            showToast("Tunnel responded, but host_agent.py is not running on your PC.", "error");
+                        }
+                    }, 6000);
                 };
 
                 ws.onmessage = function(event) {
-                    // Handle binary image frames (JPEG/WebP blobs) if sent by Python
+                    // Handle binary image frames (JPEG/WebP blobs) sent by Python
                     if (event.data instanceof Blob) {
                         if (lastFrameUrl) URL.revokeObjectURL(lastFrameUrl);
                         lastFrameUrl = URL.createObjectURL(event.data);
                         remoteFrameEl.src = lastFrameUrl;
                         remoteFrameEl.classList.remove('hidden');
                         streamPlaceholder.classList.add('hidden');
+
+                        // Update live stream FPS indicator
+                        frameCount++;
+                        const now = performance.now();
+                        if (now - lastFpsTime >= 1000) {
+                            const fps = Math.round((frameCount * 1000) / (now - lastFpsTime));
+                            streamStatsBadge.innerText = `${fps} FPS Stream • Privacy Mode Active`;
+                            frameCount = 0;
+                            lastFpsTime = now;
+                        }
                         return;
                     }
 
-                    // Handle text/control responses
+                    // Step 1 of Two-Way Handshake: Host confirms it is alive
+                    if (event.data === "HOST_READY") {
+                        hostReady = true;
+                        clearTimeout(handshakeTimeout);
+                        statusText.innerText = "Authenticating";
+                        ws.send(code);
+                        return;
+                    }
+
+                    // Step 2: Handle authentication & status responses
                     if (event.data === "AUTH_SUCCESS") {
                         statusDot.className = "w-2 h-2 rounded-full bg-emerald-400";
                         statusText.innerText = "Verified";
+                        streamStatsBadge.innerText = "60 FPS Input • Privacy Mode Active";
                         showToast("Connected! Host screen is now blacked out.", "success");
                         showDashboard("Connected to Home-PC");
                     } else if (event.data === "AUTH_FAILED") {
@@ -454,6 +492,11 @@
                         statusDot.className = "w-2 h-2 rounded-full bg-red-500";
                         statusText.innerText = "Access Denied";
                         showToast("Wrong Access Code! Check your Python window.", "error");
+                    } else if (event.data === "HOST_BUSY") {
+                        setLoading(false);
+                        statusDot.className = "w-2 h-2 rounded-full bg-amber-500";
+                        statusText.innerText = "Host Busy";
+                        showToast("Another session is already connected to this host.", "warning");
                     } else if (typeof event.data === 'string' && event.data.startsWith('data:image/')) {
                         // Support Base64 image frames if sent as text
                         remoteFrameEl.src = event.data;
@@ -464,6 +507,7 @@
 
                 ws.onerror = function() {
                     clearTimeout(connectTimeout);
+                    clearTimeout(handshakeTimeout);
                     setLoading(false);
                     statusDot.className = "w-2 h-2 rounded-full bg-red-500";
                     statusText.innerText = "Error";
@@ -472,6 +516,7 @@
 
                 ws.onclose = function() {
                     clearTimeout(connectTimeout);
+                    clearTimeout(handshakeTimeout);
                     if (dashboardScreen.classList.contains('screen-visible')) {
                         showToast("Session ended or kill switch triggered.", "warning");
                         showLogin();
@@ -482,6 +527,7 @@
 
             } catch (error) {
                 clearTimeout(connectTimeout);
+                clearTimeout(handshakeTimeout);
                 setLoading(false);
                 showToast("Invalid Server URL format.", "error");
             }
@@ -543,6 +589,17 @@
             }
         }
 
+        // Compute normalized (0..1) cursor coordinates aligned with the visible stream frame
+        function getNormalizedCoords(e) {
+            const targetEl = !remoteFrameEl.classList.contains('hidden') && remoteFrameEl.clientWidth > 0
+                ? remoteFrameEl
+                : streamContainer;
+            const rect = targetEl.getBoundingClientRect();
+            const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+            return { x, y };
+        }
+
         // Prevent context menu on right-click
         streamContainer.addEventListener('contextmenu', e => e.preventDefault());
 
@@ -552,9 +609,7 @@
             
             isWaitingForMouseUpdate = true;
             requestAnimationFrame(() => {
-                const rect = streamContainer.getBoundingClientRect();
-                const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+                const { x, y } = getNormalizedCoords(e);
                 
                 sendInputPacket({ type: 'mouse_move', x: x, y: y });
                 telemetryEl.innerText = `Cursor: ${Math.round(x * 100)}%, ${Math.round(y * 100)}% • Active`;
